@@ -1,7 +1,10 @@
 name: SAP多账户自动部署
-# 请设为私库！！！
+# 在仓库 Settings → Secrets and variables → Actions 中设置同名 Secrets。
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: keepalive
@@ -12,31 +15,31 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 必填！每个账号邮箱空一格
-      CF_USERNAMES: "" 
+      CF_USERNAMES: ${{ secrets.CF_USERNAMES }}
 
       # 必填！每个账号对应密码空一格
-      CF_PASSWORDS: ""
+      CF_PASSWORDS: ${{ secrets.CF_PASSWORDS }}
 
       # 必填！每个账号对应地区空一格
-      REGIONS: "" 
-      
+      REGIONS: ${{ secrets.REGIONS }}
+
       # 必填！每个账号对应UUID空一格
-      UUIDS: "" 
+      UUIDS: ${{ secrets.UUIDS }}
 
       # 选填！每个账号对应名称空一格，不填则每个实例自动生成，多个账号中有个别账号自动生成填no
-      APP_NAMES: ""
+      APP_NAMES: ${{ secrets.APP_NAMES }}
 
       # 选填！Argo固定/临时隧道端口，每个账号对应端口空一格，不填则每个实例不启用argo，多个账号中有个别账号不启用填no
-      VMPTS: ""
+      VMPTS: ${{ secrets.VMPTS }}
 
       # 选填！Argo固定隧道域名，每个账号对应域名空一格，不填则每个实例启用argo临时隧道，多个账号中有个别账号不启用填no
-      AGNS: ""
+      AGNS: ${{ secrets.AGNS }}
 
       # 选填！Argo固定隧道token，每个账号对应token空一格，不填则每个实例启用argo临时隧道，多个账号中有个别账号不启用填no
-      AGKS: ""
+      AGKS: ${{ secrets.AGKS }}
 
-      # 优先独立执行！删除账户内的APP名称，多个APP空一格，执行后务必还原留空状态：DELAPP: "" 
-      DELAPP: "" 
+      # 优先独立执行！删除账户内的APP名称，多个APP空一格，执行后务必还原留空状态：DELAPP: ${{ secrets.DELAPP }}
+      DELAPP: ${{ secrets.DELAPP }}
 
     steps:
       - name: Checkout code
@@ -60,6 +63,13 @@ jobs:
           read -ra VMPTS <<< "$VMPTS"
           read -ra AGNS <<< "$AGNS"
           read -ra AGKS <<< "$AGKS"
+          for secret_value in "${CF_USERNAMES[@]}" "${CF_PASSWORDS[@]}" "${UUIDS[@]}" "${AGKS[@]}"; do
+            [ -z "$secret_value" ] && continue
+            secret_value=${secret_value//'%'/'%25'}
+            secret_value=${secret_value//$'\r'/'%0D'}
+            secret_value=${secret_value//$'\n'/'%0A'}
+            printf '::add-mask::%s\n' "$secret_value"
+          done
           echo "*****************************************************"
           echo "*****************************************************"
           echo "甬哥Github项目  ：github.com/yonggekkk"
@@ -105,7 +115,7 @@ jobs:
             echo "🚀第 $((i+1)) 个实例部署成功"
             echo "🟢实例名称: $APP_NAME"
             echo "🟢服务器地区: $REGION"
-            echo "🌐点击打开代理节点的链接网址🔗: https://$ROUTE/$UUID"
+            echo "🌐节点页面: https://$ROUTE/<UUID>（使用 Secrets 中该账号的 UUID）"
             echo
             return 0
             fi
@@ -154,13 +164,13 @@ jobs:
             JP-M) CF_API="https://api.cf.jp20.hana.ondemand.com"; serv="jp-m" ;;
             SG-M) CF_API="https://api.cf.ap21.hana.ondemand.com"; serv="sg-m" ;;
             AE-N) CF_API="https://api.cf.neo-ae1.hana.ondemand.com"; serv="ae-n" ;;
-            SA-N) CF_API="https://api.cf.neo-sa1.hana.ondemand.com"; serv="sa-n" ;;            
+            SA-N) CF_API="https://api.cf.neo-sa1.hana.ondemand.com"; serv="sa-n" ;;
             *) echo "未知区域: $REGION"; continue ;;
             esac
             if [ -z "$APP_NAME" ]; then
             APP_NAME="sap-$serv-${CF_EMAIL//[^a-zA-Z0-9_-]/-}"
             else
-            APP_NAME="${APP_NAME//[^a-zA-Z0-9_-]/-}"      
+            APP_NAME="${APP_NAME//[^a-zA-Z0-9_-]/-}"
             fi
             echo "=============================================="
             echo "=========第 $((i+1)) 个实例开始启动============"
@@ -194,7 +204,7 @@ jobs:
               result
               continue
             fi
-            else          
+            else
             echo "🟡${APP_NAME} 未部署，开始部署……"
             push_out="$(timeout 180 cf push "$APP_NAME" --docker-image ygkkk/argosbx -m 512M --health-check-type port 2>&1)"
             echo $push_out

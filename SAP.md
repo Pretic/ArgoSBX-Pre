@@ -1,6 +1,8 @@
 Argosbx在SAP平台部署代理节点，基于[eooce](https://github.com/eooce/Auto-deploy-sap-and-keepalive)相关功能现实，可用vless-ws-tls(cdn)、vmess-ws-argo-cdn、vmess-ws-tls-argo-cdn
 
-Vless-ws-tls为默认安装，Argo固定或临时隧道为可选，也可使用[workers/pages反代方式](https://github.com/yonggekkk/argosbx/blob/main/_worker.js)启用Vless-ws-tls的CDN替代Argo的CDN
+Vless-ws-tls为默认安装，Argo固定或临时隧道为可选，也可使用[workers/pages反代方式](https://github.com/Pretic/ArgoSBX-Pre/blob/main/_worker.js)启用Vless-ws-tls的CDN替代Argo的CDN
+
+GitHub 运行日志会隐藏密码、UUID 和隧道 token；访问节点页面时，填入对应账号的 UUID。
 
 SAP个人注册地址：https://www.sap.com/products/technology-platform/trial.html
 
@@ -8,7 +10,7 @@ SAP个人注册地址：https://www.sap.com/products/technology-platform/trial.h
 
 #### 注意：目前以下三种方式自动部署，方式二与三带保活！！！
 
-* 方式一：[Github方式](https://github.com/yonggekkk/argosbx/blob/main/.github/workflows/main.yml)，请自建私库设置运行。安装启动同时进行，无定时保活
+* 方式一：[Github方式](https://github.com/Pretic/ArgoSBX-Pre/blob/main/.github/workflows/main.yml)，在仓库 Settings → Secrets and variables → Actions 中设置表内同名 Secrets，然后手动运行。安装启动同时进行，无定时保活
 
 * 方式二：Docker方式，镜像地址：```ygkkk/sapsbx```，可在clawcloud爪云等docker平台上运行。安装启动同时进行，自带8:10-9:00每5分钟的定时保活
 
@@ -16,17 +18,17 @@ SAP个人注册地址：https://www.sap.com/products/technology-platform/trial.h
 
 VPS服务器方式脚本地址：（再次进入快捷方式```bash sap.sh```）：
 
-```curl -sSL https://raw.githubusercontent.com/yonggekkk/argosbx/main/sap.sh -o sap.sh && chmod +x sap.sh && bash sap.sh```
+```curl -sSL https://raw.githubusercontent.com/Pretic/ArgoSBX-Pre/main/sap.sh -o sap.sh && chmod +x sap.sh && bash sap.sh```
 
 或者
 
-```wget -q https://raw.githubusercontent.com/yonggekkk/argosbx/main/sap.sh -O sap.sh && chmod +x sap.sh && bash sap.sh```
+```wget -q https://raw.githubusercontent.com/Pretic/ArgoSBX-Pre/main/sap.sh -O sap.sh && chmod +x sap.sh && bash sap.sh```
 
 ----------------------------------------- 
 
 #### 注意：以下三种方式仅支持保活！仅```CF_USERNAMES ``` ```CF_PASSWORDS``` ```REGIONS``` ```UUIDS```四个变量可用且为必填
 
-* 方式一：[Github方式](https://github.com/yonggekkk/argosbx/blob/main/.github/workflows/mainh.yml)，请自建私库设置运行。仅适用手动保活
+* 方式一：[Github方式](https://github.com/Pretic/ArgoSBX-Pre/blob/main/.github/workflows/mainh.yml)，在仓库 Settings → Secrets and variables → Actions 中设置表内同名 Secrets，然后手动运行。仅适用手动保活
 
 * 方式二：Docker方式，镜像地址：```ygkkk/sapsbxh```，可在clawcloud爪云等docker平台上运行。仅保活，自带8:10-9:00每5分钟的定时保活
 
@@ -34,11 +36,11 @@ VPS服务器方式脚本地址：（再次进入快捷方式```bash sap.sh```）
 
 VPS服务器方式脚本地址：（再次进入快捷方式```bash saph.sh```）：
 
-```curl -sSL https://raw.githubusercontent.com/yonggekkk/argosbx/main/saph.sh -o saph.sh && chmod +x saph.sh && bash saph.sh```
+```curl -sSL https://raw.githubusercontent.com/Pretic/ArgoSBX-Pre/main/saph.sh -o saph.sh && chmod +x saph.sh && bash saph.sh```
 
 或者
 
-```wget -q https://raw.githubusercontent.com/yonggekkk/argosbx/main/saph.sh -O saph.sh && chmod +x saph.sh && bash saph.sh```
+```wget -q https://raw.githubusercontent.com/Pretic/ArgoSBX-Pre/main/saph.sh -O saph.sh && chmod +x saph.sh && bash saph.sh```
 
 ----------------------------------------- 
 

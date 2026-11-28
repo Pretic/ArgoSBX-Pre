@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ArgoSBX一键SSH命令生成器-甬哥ygkkk</title>
+  <title>ArgoSBX-Pre 一键SSH命令生成器</title>
   <style>
     :root {
       --bg:#0b1020;
@@ -387,7 +387,7 @@
           </svg>
         </label>
       </div>
-      <h1>ArgoSBX小钢炮脚本💣一键SSH命令生成器 V26.11.20</h1>
+      <h1>ArgoSBX-Pre 小钢炮脚本💣一键SSH命令生成器</h1>
       <p>
         甬哥Github项目：
         <a href="https://github.com/yonggekkk" target="_blank">github.com/yonggekkk</a><br>
@@ -498,11 +498,15 @@
         </div>
         <div class="row">
           <label>订阅链接密码 <span class="pill">subid</span></label>
-          <input id="subid" type="text" placeholder="留空则默认uuid路径密码" disabled/>
+          <input id="subid" type="text" placeholder="留空则生成独立随机订阅密码" disabled/>
         </div>
         <div class="row">
           <label>订阅链接端口 <span class="pill">subpt</span></label>
           <input id="subpt" type="text" placeholder="留空则随机端口" disabled/>
+        </div>
+        <div class="row">
+          <label>HTTPS 订阅地址 <span class="pill">suburl</span></label>
+          <input id="suburl" type="text" placeholder="可选：https://sub.example.com（需已配置固定隧道或反代）" disabled/>
         </div>
       </section>
 
@@ -557,7 +561,7 @@
           <button id="reset">重置</button>
           <button id="copy">复制</button>
         </div>
-        <p style="margin-top: 10px;">相关细节说明，请参考ArgoSBX小钢炮脚本项目💣：<a href="https://github.com/yonggekkk/argosbx" target="_blank">github.com/yonggekkk/argosbx</a></p>
+        <p style="margin-top: 10px;">本分支说明：<a href="https://github.com/Pretic/ArgoSBX-Pre" target="_blank">Pretic/ArgoSBX-Pre</a>；基于甬哥原项目：<a href="https://github.com/yonggekkk/argosbx" target="_blank">github.com/yonggekkk/argosbx</a></p>
 Acme-yg域名IP证书脚本：bash <(curl -Ls https://raw.githubusercontent.com/yonggekkk/acme-yg/main/acme.sh)</a></p>
 1、ArgoSBX一键SSH命令生成器发布，只要点几下，各大代理协议任你选：<a href="https://youtu.be/4u6W4c-t3oU" target="_blank">点击视频教程</a></p>
 2、ArgoSBX内置15种WARP出站组合，轻松替代独立的WARP脚本：<a href="https://youtu.be/iywjT8fIka4" target="_blank">点击视频教程</a></p>
@@ -577,10 +581,10 @@ Acme-yg域名IP证书脚本：bash <(curl -Ls https://raw.githubusercontent.com/
 
 <script>
 (function(){
-  const CURL = 'bash <(curl -Ls https://raw.githubusercontent.com/yonggekkk/argosbx/main/argosbx.sh)';
-  const WGET = 'bash <(wget -qO- https://raw.githubusercontent.com/yonggekkk/argosbx/main/argosbx.sh)';
+  const CURL = 'bash <(curl -fLsS https://raw.githubusercontent.com/Pretic/ArgoSBX-Pre/main/argosbx.sh)';
+  const WGET = 'bash <(wget -qO- https://raw.githubusercontent.com/Pretic/ArgoSBX-Pre/main/argosbx.sh)';
   const protoKeys = ['sopt','vmpt','vlpt','xhpt','vxpt','vwpt','xupt','xcpt','hypt','tupt','nvpt','anpt','arpt','sspt','snpt'];
-  const optIds = ['warp','ippz','uuid','reym','cfip','alns','hyjpt','cdnym','name', 'oap', 'sub', 'subid', 'subpt'];
+  const optIds = ['warp','ippz','uuid','reym','cfip','alns','hyjpt','cdnym','name', 'oap', 'sub', 'subid', 'subpt', 'suburl'];
 
   const argoSelect = document.getElementById('argoSelect');
   const agqc = document.getElementById('agqc');
@@ -590,6 +594,7 @@ Acme-yg域名IP证书脚本：bash <(curl -Ls https://raw.githubusercontent.com/
   const sub = document.getElementById('sub');
   const subid = document.getElementById('subid');
   const subpt = document.getElementById('subpt');
+  const suburl = document.getElementById('suburl');
   
   const vmessWsCheckbox = document.querySelector('[data-proto="vmpt"]');
   const vlessWsVCheckbox = document.querySelector('[data-proto="vwpt"]');
@@ -651,8 +656,9 @@ Acme-yg域名IP证书脚本：bash <(curl -Ls https://raw.githubusercontent.com/
     if (!isEnabled) {
       subid.value = '';
       subpt.value = '';
+      suburl.value = '';
     }
-    [subid, subpt].forEach(i => i.disabled = !isEnabled);
+    [subid, subpt, suburl].forEach(i => i.disabled = !isEnabled);
     render();
   }
 
@@ -820,26 +826,66 @@ Acme-yg域名IP证书脚本：bash <(curl -Ls https://raw.githubusercontent.com/
     return m;
   }
 
+  function shellQuote(value) {
+    return "'" + String(value).replace(/'/g, "'\\''") + "'";
+  }
+
   function toBashVars(m){
     const keys = Object.keys(m);
     const ordered = [];
     protoKeys.forEach(k => { if (keys.includes(k)) ordered.push(k); });
-    ['warp', 'uuid', 'reym', 'cfip', 'alns', 'hyjpt', 'cdnym', 'name', 'ippz', 'sub', 'subid', 'subpt'].forEach(k => { if (keys.includes(k)) ordered.push(k); });
-    if (keys.includes('argo')) ordered.push('argo');
-    if (keys.includes('agqc')) ordered.push('agqc');
-    if (keys.includes('agn')) ordered.push('agn');
-    if (keys.includes('agk')) ordered.push('agk');
-    if (keys.includes('oap')) ordered.push('oap');
+    ['warp', 'uuid', 'reym', 'cfip', 'alns', 'hyjpt', 'cdnym', 'name', 'ippz', 'sub', 'subid', 'subpt', 'suburl'].forEach(k => { if (keys.includes(k)) ordered.push(k); });
+    ['argo', 'agqc', 'agn', 'agk', 'oap'].forEach(k => { if (keys.includes(k)) ordered.push(k); });
     keys.forEach(k => { if (!ordered.includes(k)) ordered.push(k); });
+    return ordered.map(k => `${k}=${shellQuote(m[k])}`).join(' ');
+  }
 
-    return ordered.map(k => {
-      const val = m[k];
-      if (val === '') return `${k}=""`;
-      if (/[^\w\-\.:/]/.test(val)) {
-        return `${k}="${val.replace(/"/g, '\\')}"`;
+  // Parse literal shell assignments only. Never evaluate pasted shell code.
+  function parseShellAssignments(text) {
+    const params = Object.create(null);
+    let i = 0;
+    while (i < text.length) {
+      while (/\s/.test(text[i] || '') && i < text.length) i++;
+      const match = /^([a-zA-Z_][a-zA-Z0-9_]*)=/.exec(text.slice(i));
+      if (!match) break;
+      const key = match[1];
+      i += match[0].length;
+      let value = '';
+      while (i < text.length && !/\s/.test(text[i])) {
+        const c = text[i++];
+        if (c === "'") {
+          const end = text.indexOf("'", i);
+          if (end < 0) throw new Error('单引号尚未闭合');
+          value += text.slice(i, end);
+          i = end + 1;
+        } else if (c === '"') {
+          let closed = false;
+          while (i < text.length) {
+            const q = text[i++];
+            if (q === '"') { closed = true; break; }
+            if (q === '\\') {
+              if (i === text.length) throw new Error('反斜杠后缺少字符');
+              const next = text[i++];
+              if (next === '\n') continue;
+              value += /["\\$`]/.test(next) ? next : '\\' + next;
+            } else {
+              if (q === '$' || q === '`') throw new Error('请用单引号保留美元符号或反引号的字面值');
+              value += q;
+            }
+          }
+          if (!closed) throw new Error('双引号尚未闭合');
+        } else if (c === '\\') {
+          if (i === text.length) throw new Error('反斜杠后缺少字符');
+          if (text[i] !== '\n') value += text[i];
+          i++;
+        } else {
+          if (/[;$`&|<>()]/.test(c) || (c === '~' && value === '')) throw new Error('特殊字符请放在引号中');
+          value += c;
+        }
       }
-      return `${k}="${val}"`;
-    }).join(' ');
+      params[key] = value;
+    }
+    return { params, command: text.slice(i) };
   }
 
   function render(){
@@ -854,22 +900,21 @@ Acme-yg域名IP证书脚本：bash <(curl -Ls https://raw.githubusercontent.com/
     const text = output.value.trim();
     if (!text) return;
 
+    let parsed;
+    try {
+      parsed = parseShellAssignments(text);
+      output.setCustomValidity('');
+      output.removeAttribute('aria-invalid');
+      output.removeAttribute('title');
+    } catch (err) {
+      output.setCustomValidity(err.message);
+      output.setAttribute('aria-invalid', 'true');
+      output.title = err.message;
+      return;
+    }
     isUpdatingFromOutput = true;
-
-    if (text.includes('wget')) {
-      document.querySelector('input[name="commandType"][value="wget"]').checked = true;
-    } else {
-      document.querySelector('input[name="commandType"][value="curl"]').checked = true;
-    }
-
-    const regex = /(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g;
-    const params = {};
-    let match;
-    while ((match = regex.exec(text)) !== null) {
-      const key = match[1];
-      const val = match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4]);
-      params[key] = val;
-    }
+    const { params, command } = parsed;
+    document.querySelector('input[name="commandType"][value="' + (/\bwget\b/.test(command) ? 'wget' : 'curl') + '"]').checked = true;
 
     protoKeys.forEach(k => {
       const ck = document.querySelector(`[data-proto="${k}"]`);
@@ -888,7 +933,7 @@ Acme-yg域名IP证书脚本：bash <(curl -Ls https://raw.githubusercontent.com/
     } else {
       sub.value = '';
     }
-    [subid, subpt].forEach(i => i.disabled = (sub.value !== 'y'));
+    [subid, subpt, suburl].forEach(i => i.disabled = (sub.value !== 'y'));
 
     if ('alns' in params) {
       alnsSelect.value = params['alns'];

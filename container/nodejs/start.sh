@@ -1,5 +1,7 @@
 #!/bin/sh
 export LANG=en_US.UTF-8
+umask 077
+[ -z "${warp:-}" ] || wap=yes
 export uuid=${uuid}
 export vlpt=${vlpt}
 export vmpt=${vmpt}
@@ -21,8 +23,82 @@ export ippz=${ippz}
 export warp=${warp}
 export name=${name}
 v46url="https://icanhazip.com"
+agsbx_dns64_servers(){
+printf '%s\n' "$1" | awk '
+function ipv4(s, a,n,i) {
+  n=split(s,a,"."); if(n!=4) return 0
+  for(i=1;i<=4;i++) if(a[i]!~/^[0-9]+$/ || length(a[i])>3 || a[i]+0>255 || (length(a[i])>1 && substr(a[i],1,1)=="0")) return 0
+  return 1
+}
+function valid(s, a,n,i,count,compressed,t,last) {
+  if(index(s,":")==0) return ipv4(s)
+  if(index(s,".")>0) {
+    last=s; sub(/^.*:/,"",last); if(!ipv4(last)) return 0
+    sub(/[0-9.]+$/,"0:0",s)
+  }
+  if(s!~/^[0-9a-fA-F:]+$/ || index(s,":::")>0) return 0
+  if((substr(s,1,1)==":" && substr(s,1,2)!="::") || (substr(s,length(s),1)==":" && substr(s,length(s)-1)!="::")) return 0
+  t=s; compressed=gsub(/::/,"@",t); if(compressed>1) return 0
+  n=split(s,a,":"); count=0
+  for(i=1;i<=n;i++) if(a[i]!="") { if(length(a[i])>4) return 0; count++ }
+  return compressed ? count<8 : count==8
+}
+{ for(i=1;i<=NF;i++) { if(!valid($i)) exit 1; print "nameserver " $i; total++ } }
+END { if(total==0) exit 1 }'
+}
+agsbx_configure_dns64(){
+(
+[ -n "${dns64:-}" ] || exit 0
+[ "$(id -u)" = 0 ] || { echo "dns64需要root权限；系统DNS未修改，安装已停止。" >&2; exit 1; }
+resolv=/etc/resolv.conf
+backup="$HOME/.argosbx-resolv.conf.backup"
+[ -f "$resolv" ] && [ -w "$resolv" ] || { echo "无法写入$resolv；系统DNS未修改，安装已停止。" >&2; exit 1; }
+temporary=$(mktemp -d "$HOME/.argosbx-dns64.XXXXXX") || exit 1
+changed=0
+dns64_cleanup(){
+  status=$?
+  if [ "$changed" = 1 ]; then
+    if cat "$temporary/original" > "$resolv"; then
+      echo "DNS64验证或写入失败，已恢复本次操作前的系统DNS。" >&2
+    else
+      echo "DNS恢复失败，请用$temporary/original原地恢复$resolv；安装已停止。" >&2
+      return 1
+    fi
+  fi
+  rm -rf "$temporary"
+  return "$status"
+}
+trap dns64_cleanup EXIT
+trap 'exit 1' HUP INT TERM
+servers=$dns64
+[ "$servers" != 1 ] || servers='2a00:1098:2b::1 2a00:1098:2c::1'
+agsbx_dns64_servers "$servers" > "$temporary/candidate" || { echo "dns64只能填写1或以空格分隔的IPv4/IPv6 DNS地址；系统DNS未修改。" >&2; exit 1; }
+cat "$resolv" > "$temporary/original" || exit 1
+chmod 600 "$temporary/original" || exit 1
+awk '!/^[[:space:]]*nameserver[[:space:]]/' "$temporary/original" >> "$temporary/candidate" || exit 1
+if [ -e "$backup" ] || [ -L "$backup" ]; then
+  [ -f "$backup" ] && [ ! -L "$backup" ] || { echo "DNS备份路径不是普通文件：$backup" >&2; exit 1; }
+else
+  ln "$temporary/original" "$backup" || exit 1
+fi
+chmod 600 "$backup" || exit 1
+changed=1
+cat "$temporary/candidate" > "$resolv" || exit 1
+probe_url='https://raw.githubusercontent.com/Pretic/ArgoSBX-Pre/main/README.md'
+if command -v curl >/dev/null 2>&1; then
+  curl -6 -fsSL --noproxy '*' --connect-timeout 5 --max-time 15 -o /dev/null "$probe_url" || exit 1
+elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+  https_proxy= http_proxy= all_proxy= HTTPS_PROXY= HTTP_PROXY= ALL_PROXY= no_proxy='*' NO_PROXY='*' timeout 20 wget -q -T 15 -O /dev/null "$probe_url" || exit 1
+else
+  echo "验证DNS64需要curl或wget与timeout，安装已停止。" >&2
+  exit 1
+fi
+changed=0
+echo "DNS64已启用并通过HTTPS下载验证；原始DNS备份：$backup"
+)
+}
 showmode(){
-echo "Argosbx脚本项目地址：https://github.com/yonggekkk/argosbx"
+echo "ArgoSBX-Pre：https://github.com/Pretic/ArgoSBX-Pre"
 echo "---------------------------------------------------------"
 echo
 }
@@ -41,35 +117,106 @@ aarch64) cpu=arm64;;
 x86_64) cpu=amd64;;
 *) echo "目前脚本不支持$(uname -m)架构" && exit
 esac
+agsbx_configure_dns64 || exit 1
 mkdir -p "$HOME/agsbx"
+chmod 700 "$HOME/agsbx"
 v4v6(){
-v4=$( (command -v curl >/dev/null 2>&1 && curl -s4m5 -k "$v46url" 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -4 --tries=2 -qO- "$v46url" 2>/dev/null) )
-v6=$( (command -v curl >/dev/null 2>&1 && curl -s6m5 -k "$v46url" 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -6 --tries=2 -qO- "$v46url" 2>/dev/null) )
-v4dq=$( (command -v curl >/dev/null 2>&1 && curl -s4m5 -k https://ip.fm | sed -E 's/.*Location: ([^,]+(, [^,]+)*),.*/\1/' 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -4 --tries=2 -qO- https://ip.fm | grep '<span class="has-text-grey-light">Location:' | tail -n1 | sed -E 's/.*>Location: <\/span>([^<]+)<.*/\1/' 2>/dev/null) )
-v6dq=$( (command -v curl >/dev/null 2>&1 && curl -s6m5 -k https://ip.fm | sed -E 's/.*Location: ([^,]+(, [^,]+)*),.*/\1/' 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -6 --tries=2 -qO- https://ip.fm | grep '<span class="has-text-grey-light">Location:' | tail -n1 | sed -E 's/.*>Location: <\/span>([^<]+)<.*/\1/' 2>/dev/null) )
+v4=$( (command -v curl >/dev/null 2>&1 && curl -fs4m5 "$v46url" 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -4 --tries=2 -qO- "$v46url" 2>/dev/null) )
+v6=$( (command -v curl >/dev/null 2>&1 && curl -fs6m5 "$v46url" 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -6 --tries=2 -qO- "$v46url" 2>/dev/null) )
+v4dq=$( (command -v curl >/dev/null 2>&1 && curl -fs4m5 https://ip.fm | sed -E 's/.*Location: ([^,]+(, [^,]+)*),.*/\1/' 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -4 --tries=2 -qO- https://ip.fm | grep '<span class="has-text-grey-light">Location:' | tail -n1 | sed -E 's/.*>Location: <\/span>([^<]+)<.*/\1/' 2>/dev/null) )
+v6dq=$( (command -v curl >/dev/null 2>&1 && curl -fs6m5 https://ip.fm | sed -E 's/.*Location: ([^,]+(, [^,]+)*),.*/\1/' 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -6 --tries=2 -qO- https://ip.fm | grep '<span class="has-text-grey-light">Location:' | tail -n1 | sed -E 's/.*>Location: <\/span>([^<]+)<.*/\1/' 2>/dev/null) )
+}
+agsbx_parse_warp(){
+awk '
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+function ipv6(s, a, p, n, i, count, compressed, copy) {
+    n = split(s, p, "/")
+    if (n > 2 || (n == 2 && (p[2] !~ /^[0-9]+$/ || p[2] + 0 > 128))) return ""
+    s = p[1]
+    if (s !~ /^[0-9a-fA-F:]+$/ || s !~ /:/ || s ~ /:::/ || s ~ /^:[^:]/ || s ~ /[^:]:$/) return ""
+    copy = s; compressed = gsub(/::/, "", copy)
+    if (compressed > 1) return ""
+    n = split(s, a, ":"); count = 0
+    for (i = 1; i <= n; i++) if (a[i] != "") {
+        if (length(a[i]) > 4) return ""
+        count++
+    }
+    if ((!compressed && count != 8) || (compressed && count >= 8)) return ""
+    return tolower(s)
+}
+{
+    line = trim($0)
+    if (line ~ /^[#;]/ || line ~ /^\[/ || line == "") next
+    gsub(/：/, "=", line)
+    pos = match(line, /[:=]/)
+    if (!pos) next
+    field = tolower(trim(substr(line, 1, pos - 1))); gsub(/_/, "", field)
+    value = trim(substr(line, pos + 1)); sub(/[ \t]+[#;].*$/, "", value); value = trim(value)
+    if (value ~ /^".*"$/) value = substr(value, 2, length(value) - 2)
+    if (field == "privatekey") {
+        if (key != "" || length(value) != 44 || substr(value, 44) != "=" || substr(value, 1, 43) ~ /[^A-Za-z0-9+\/]/ || substr(value, 43, 1) !~ /^[AEIMQUYcgkosw048]$/) bad = 1
+        key = value
+    } else if (field == "ipv6" || field == "address") {
+        n = split(value, addresses, ",")
+        for (i = 1; i <= n; i++) if (index(addresses[i], ":")) {
+            candidate = ipv6(trim(addresses[i]))
+            if (candidate == "" || (address != "" && address != candidate)) bad = 1
+            address = candidate
+        }
+    } else if (field == "reserved") {
+        if (reserved != "") bad = 1
+        if (value ~ /^\[.*\]$/) value = substr(value, 2, length(value) - 2)
+        n = split(value, bytes, ",")
+        if (n != 3) bad = 1
+        for (i = 1; i <= n; i++) {
+            bytes[i] = trim(bytes[i])
+            if (bytes[i] !~ /^[0-9]+$/ || length(bytes[i]) > 3 || bytes[i] + 0 > 255) bad = 1
+        }
+        reserved = sprintf("[%d, %d, %d]", bytes[1], bytes[2], bytes[3])
+    }
+}
+END {
+    if (bad || key == "" || address == "" || reserved == "") exit 1
+    print key; print address; print reserved
+}' < "$1"
+}
+agsbx_load_warp(){
+local warp_cache="$HOME/agsbx/warp.conf" warp_values= warp_tmp= warp_cached=no
+pvk=; wpv6=; res=
+if [ -n "${warpfile:-}" ]; then
+warp_values=$(agsbx_parse_warp "$warpfile" 2>/dev/null) || { echo "warpfile 无效：需要有效的 PrivateKey、IPv6 Address 和三个 Reserved 数字" >&2; return 1; }
+elif [ -f "$warp_cache" ] && [ ! -L "$warp_cache" ] && warp_values=$(agsbx_parse_warp "$warp_cache" 2>/dev/null); then
+chmod 600 "$warp_cache" || return 1
+warp_cached=yes
+else
+warp_tmp=$(mktemp "$HOME/agsbx/.warp-provider.XXXXXX") || return 1
+if { command -v curl >/dev/null 2>&1 && curl -fLsS --connect-timeout 5 --max-time 10 -o "$warp_tmp" https://warp.xijp.eu.org; } ||
+   { command -v wget >/dev/null 2>&1 && timeout 10 wget -q -T 5 -O "$warp_tmp" https://warp.xijp.eu.org; }; then
+warp_values=$(agsbx_parse_warp "$warp_tmp" 2>/dev/null) || warp_values=
+fi
+rm -f "$warp_tmp"
+if [ -z "$warp_values" ]; then
+echo "WARP 凭据获取失败，现有配置未改动；请稍后重试，或用 warpfile 指定自己的配置" >&2
+return 1
+fi
+fi
+{
+IFS= read -r pvk
+IFS= read -r wpv6
+IFS= read -r res
+} <<EOF
+$warp_values
+EOF
+if [ "$warp_cached" != yes ]; then
+warp_tmp=$(mktemp "$HOME/agsbx/.warp-cache.XXXXXX") || return 1
+if ! { printf 'PrivateKey = %s\nAddress = %s/128\nReserved = %s\n' "$pvk" "$wpv6" "$res" > "$warp_tmp" && chmod 600 "$warp_tmp" && mv -f "$warp_tmp" "$warp_cache"; }; then
+rm -f "$warp_tmp"
+echo "无法保存 WARP 凭据，现有配置未改动" >&2
+return 1
+fi
+fi
 }
 warpsx(){
-warpurl=$( (command -v curl >/dev/null 2>&1 && curl -sm5 -k https://ygkkk-warp.renky.eu.org 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget --tries=2 -qO- https://ygkkk-warp.renky.eu.org 2>/dev/null) )
-if echo "$warpurl" | grep -q ygkkk; then
-pvk=$(echo "$warpurl" | awk -F'：' '/Private_key/{print $2}' | xargs)
-wpv6=$(echo "$warpurl" | awk -F'：' '/IPV6/{print $2}' | xargs)
-res=$(echo "$warpurl" | awk -F'：' '/reserved/{print $2}' | xargs)
-else
-wpv6='2606:4700:110:8d8d:1845:c39f:2dd5:a03a'
-pvk='52cuYFgCJXp0LAq7+nWJIbCXXgU9eGggOc+Hlfz5u6A'
-res='[215, 69, 233]'
-fi
-if [ -n "$name" ]; then
-sxname=$name-
-echo "$sxname" > "$HOME/agsbx/name"
-echo
-echo "所有节点名称前缀：$name"
-fi
-v4v6
-if echo "$v6" | grep -q '^2a09' || echo "$v4" | grep -q '^104.28'; then
-s1outtag=direct; s2outtag=direct; x1outtag=direct; x2outtag=direct; xip='"::/0", "0.0.0.0/0"'; sip='"::/0", "0.0.0.0/0"';
-echo "请注意：你已安装了warp"
-else
 if [ -z "$wap" ]; then
 s1outtag=direct; s2outtag=direct; x1outtag=direct; x2outtag=direct; xip='"::/0", "0.0.0.0/0"'; sip='"::/0", "0.0.0.0/0"';
 else
@@ -92,15 +239,19 @@ xs6|s6x) s1outtag=warp-out; s2outtag=direct; x1outtag=warp-out; x2outtag=warp-ou
 * ) s1outtag=direct; s2outtag=direct; x1outtag=direct; x2outtag=direct; xip='"::/0", "0.0.0.0/0"'; sip='"::/0", "0.0.0.0/0"' ;;
 esac
 fi
-fi
+case "$s1outtag:$s2outtag:$x1outtag:$x2outtag" in
+*warp-out*) agsbx_load_warp || return 1 ;;
+*) pvk=; wpv6=; res= ;;
+esac
 case "$warp" in *x4*) wxryx='ForceIPv4' ;; *x6*) wxryx='ForceIPv6' ;; *) wxryx='ForceIPv6v4' ;; esac
+v4_ok=false; v6_ok=false; sbyx=prefer_ipv4; xryx=ForceIPv4v6
 if command -v curl >/dev/null 2>&1; then
-curl -s4m5 -k "$v46url" >/dev/null 2>&1 && v4_ok=true
+curl -fs4m5 "$v46url" >/dev/null 2>&1 && v4_ok=true
 elif command -v wget >/dev/null 2>&1; then
 timeout 3 wget -4 --tries=2 -qO- "$v46url" >/dev/null 2>&1 && v4_ok=true
 fi
 if command -v curl >/dev/null 2>&1; then
-curl -s6m5 -k "$v46url" >/dev/null 2>&1 && v6_ok=true
+curl -fs6m5 "$v46url" >/dev/null 2>&1 && v6_ok=true
 elif command -v wget >/dev/null 2>&1; then
 timeout 3 wget -6 --tries=2 -qO- "$v46url" >/dev/null 2>&1 && v6_ok=true
 fi
@@ -114,8 +265,69 @@ elif [ "$v4_ok" != true ] && [ "$v6_ok" = true ]; then
 case "$warp" in *s6*) sbyx='ipv6_only' ;; *) sbyx='prefer_ipv4' ;; esac
 case "$warp" in *x6*) xryx='ForceIPv6' ;; *x*) xryx='ForceIPv4v6' ;; *) xryx='ForceIPv6v4' ;; esac
 fi
+warp_prepared=yes
 }
 
+agsbx_fetch_verified(){ (
+download_file=$1; download_sha=$2; download_url=$3
+if { command -v curl >/dev/null 2>&1 && curl -fLsS --connect-timeout 10 --max-time 180 --retry 1 --retry-delay 1 -o "$download_file" "$download_url"; } ||
+   { command -v wget >/dev/null 2>&1 && timeout 180 wget -q -T 30 -O "$download_file" "$download_url"; }; then
+if printf '%s  %s\n' "$download_sha" "$download_file" | sha256sum -c - >/dev/null 2>&1; then
+exit 0
+fi
+fi
+rm -f "$download_file"
+exit 1
+); }
+agsbx_download_core(){ (
+core_name=$1; core_dest=$2
+# The raw mirrors match these official release binaries. Update both scripts together.
+case "$core_name:$cpu" in
+xray:amd64) core_version=26.11.9; core_sha=e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d; archive_name=Xray-linux-64.zip; archive_sha=b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82 ;;
+xray:arm64) core_version=26.11.9; core_sha=c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a; archive_name=Xray-linux-arm64-v8a.zip; archive_sha=64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be ;;
+sing-box:amd64) core_version=1.14.5; core_sha=c90cb751197910feabc43026491e451b8ed1800ef7d493d1e31cd32a0b6a4383; archive_sha=ca57e405be6b7dc79a0efa91823a0cc4d81138cbe4a9aacbfd749c65e6fca3b2 ;;
+sing-box:arm64) core_version=1.14.5; core_sha=488fd6d94750ee902cb654cf6dd49b10b5d51f9e39c16dc4882bc55ea371fe20; archive_sha=1bd0560b1afd4695fb29a28f86131f8426f6cd3ac5f6e844cafae0ab6f493023 ;;
+cloudflared:amd64) core_version=2026.11.2; core_sha=56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf ;;
+cloudflared:arm64) core_version=2026.11.2; core_sha=04a7b7f08bce85d56b26ffe1fdbfbb21a074495a363d16f0783c40e25b5c5281 ;;
+*) echo "不支持的内核或架构：$core_name / $cpu" >&2; exit 1 ;;
+esac
+command -v sha256sum >/dev/null 2>&1 || { echo "缺少 sha256sum，请安装 coreutils 后重试" >&2; exit 1; }
+core_tmp=$(mktemp -d "${core_dest%/*}/.download-${core_name}.XXXXXX") || exit 1
+trap 'rm -rf "$core_tmp"' 0
+trap 'exit 1' HUP INT TERM
+core_file="$core_tmp/$core_name"
+if [ "$core_name" = cloudflared ]; then
+core_url="https://github.com/cloudflare/cloudflared/releases/download/$core_version/cloudflared-linux-$cpu"
+agsbx_fetch_verified "$core_file" "$core_sha" "$core_url" || { echo "Cloudflared 下载或校验失败，原文件未改动" >&2; exit 1; }
+else
+core_url="https://github.com/yonggekkk/argosbx/releases/download/argosbx/$core_name-$cpu"
+if ! agsbx_fetch_verified "$core_file" "$core_sha" "$core_url"; then
+echo "镜像不可用或版本已变化，改从官方版本下载 $core_name $core_version"
+if [ "$core_name" = xray ]; then
+core_url="https://github.com/XTLS/Xray-core/releases/download/v$core_version/$archive_name"
+else
+archive_name="sing-box-$core_version-linux-$cpu.tar.gz"
+core_url="https://github.com/SagerNet/sing-box/releases/download/v$core_version/$archive_name"
+fi
+agsbx_fetch_verified "$core_tmp/archive" "$archive_sha" "$core_url" || { echo "$core_name 官方下载或校验失败，原文件未改动" >&2; exit 1; }
+if [ "$core_name" = xray ]; then
+if command -v unzip >/dev/null 2>&1; then
+unzip -p "$core_tmp/archive" xray > "$core_file" || exit 1
+elif command -v busybox >/dev/null 2>&1; then
+busybox unzip -p "$core_tmp/archive" xray > "$core_file" || { echo "解压 Xray 失败，请安装 unzip 后重试" >&2; exit 1; }
+else
+echo "官方 Xray 归档需要 unzip 或 BusyBox unzip，请安装后重试" >&2
+exit 1
+fi
+else
+tar -xzOf "$core_tmp/archive" "sing-box-$core_version-linux-$cpu/sing-box" > "$core_file" || exit 1
+fi
+printf '%s  %s\n' "$core_sha" "$core_file" | sha256sum -c - >/dev/null 2>&1 || { echo "$core_name 内核校验失败，原文件未改动" >&2; exit 1; }
+fi
+fi
+chmod 755 "$core_file" && mv -f "$core_file" "$core_dest" || exit 1
+echo "已下载并校验 $core_name $core_version"
+); }
 insuuid(){
 if [ -z "$uuid" ] && [ ! -e "$HOME/agsbx/uuid" ]; then
 if [ -e "$HOME/agsbx/sing-box" ]; then
@@ -135,10 +347,7 @@ echo
 echo "=========启用xray内核========="
 mkdir -p "$HOME/agsbx/xrk"
 if [ ! -e "$HOME/agsbx/xray" ]; then
-url="https://github.com/yonggekkk/argosbx/releases/download/argosbx/xray-$cpu"; out="$HOME/agsbx/xray"; (command -v curl >/dev/null 2>&1 && curl -Lo "$out" -# --retry 2 "$url") || (command -v wget>/dev/null 2>&1 && timeout 3 wget -O "$out" --tries=2 "$url")
-chmod +x "$HOME/agsbx/xray"
-sbcore=$("$HOME/agsbx/xray" version 2>/dev/null | awk '/^Xray/{print $2}')
-echo "已安装Xray正式版内核：$sbcore"
+agsbx_download_core xray "$HOME/agsbx/xray" || return 1
 fi
 cat > "$HOME/agsbx/xr.json" <<EOF
 {
@@ -160,16 +369,27 @@ fi
 echo "$reym" > "$HOME/agsbx/reym"
 echo "Reality域名：$reym"
 if [ ! -e "$HOME/agsbx/xrk/private_key" ]; then
-key_pair=$("$HOME/agsbx/xray" x25519)
-private_key=$(echo "$key_pair" | grep "PrivateKey" | awk '{print $2}')
-public_key=$(echo "$key_pair" | grep "Password" | awk '{print $2}')
+key_pair=$("$HOME/agsbx/xray" x25519) || { echo "Reality 密钥生成失败" >&2; return 1; }
+private_key=$(printf '%s\n' "$key_pair" | awk -F':' '/^PrivateKey/{print $2; exit}' | xargs)
+public_key=$(printf '%s\n' "$key_pair" | awk -F':' '/^Password/{print $2; exit}' | xargs)
+if [[ ! "$private_key" =~ ^[A-Za-z0-9_-]{43}$ ]] || [[ ! "$public_key" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
+echo "Reality 密钥输出无效" >&2; return 1
+fi
 short_id=$(date +%s%N | sha256sum | cut -c 1-8)
 echo "$private_key" > "$HOME/agsbx/xrk/private_key"
 echo "$public_key" > "$HOME/agsbx/xrk/public_key"
 echo "$short_id" > "$HOME/agsbx/xrk/short_id"
 fi
-private_key_x=$(cat "$HOME/agsbx/xrk/private_key")
-public_key_x=$(cat "$HOME/agsbx/xrk/public_key")
+private_key_x=$(cat "$HOME/agsbx/xrk/private_key") || return 1
+public_key_x=$(cat "$HOME/agsbx/xrk/public_key" 2>/dev/null) || public_key_x=
+if [[ ! "$public_key_x" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
+key_pair=$("$HOME/agsbx/xray" x25519 -i "$private_key_x") || { echo "Reality 公钥无法从现有私钥恢复" >&2; return 1; }
+public_key_x=$(printf '%s\n' "$key_pair" | awk -F':' '/^Password/{print $2; exit}' | xargs)
+if [[ ! "$public_key_x" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
+echo "Reality 公钥恢复输出无效" >&2; return 1
+fi
+printf '%s\n' "$public_key_x" > "$HOME/agsbx/xrk/public_key" || return 1
+fi
 short_id_x=$(cat "$HOME/agsbx/xrk/short_id")
 fi
 if [ -n "$xhpt" ] || [ -n "$vxpt" ] || [ -n "$vwpt" ]; then
@@ -371,10 +591,7 @@ installsb(){
 echo
 echo "=========启用Sing-box内核========="
 if [ ! -e "$HOME/agsbx/sing-box" ]; then
-url="https://github.com/yonggekkk/argosbx/releases/download/argosbx/sing-box-$cpu"; out="$HOME/agsbx/sing-box"; (command -v curl>/dev/null 2>&1 && curl -Lo "$out" -# --retry 2 "$url") || (command -v wget>/dev/null 2>&1 && timeout 3 wget -O "$out" --tries=2 "$url")
-chmod +x "$HOME/agsbx/sing-box"
-sbcore=$("$HOME/agsbx/sing-box" version 2>/dev/null | awk '/version/{print $NF}')
-echo "已安装Sing-box正式版内核：$sbcore"
+agsbx_download_core sing-box "$HOME/agsbx/sing-box" || return 1
 fi
 cat > "$HOME/agsbx/sb.json" <<EOF
 {
@@ -386,11 +603,14 @@ cat > "$HOME/agsbx/sb.json" <<EOF
   "inbounds": [
 EOF
 insuuid
-command -v openssl >/dev/null 2>&1 && openssl ecparam -genkey -name prime256v1 -out "$HOME/agsbx/private.key" >/dev/null 2>&1
-command -v openssl >/dev/null 2>&1 && openssl req -new -x509 -days 36500 -key "$HOME/agsbx/private.key" -out "$HOME/agsbx/cert.pem" -subj "/CN=www.bing.com" >/dev/null 2>&1
-if [ ! -f "$HOME/agsbx/private.key" ]; then
-url="https://github.com/yonggekkk/argosbx/releases/download/argosbx/private.key"; out="$HOME/agsbx/private.key"; (command -v curl>/dev/null 2>&1 && curl -Ls -o "$out" --retry 2 "$url") || (command -v wget>/dev/null 2>&1 && timeout 3 wget -q -O "$out" --tries=2 "$url")
-url="https://github.com/yonggekkk/argosbx/releases/download/argosbx/cert.pem"; out="$HOME/agsbx/cert.pem"; (command -v curl>/dev/null 2>&1 && curl -Ls -o "$out" --retry 2 "$url") || (command -v wget>/dev/null 2>&1 && timeout 3 wget -q -O "$out" --tries=2 "$url")
+if [ -n "$hypt$tupt$anpt" ] && { [ ! -s "$HOME/agsbx/private.key" ] || ! openssl x509 -in "$HOME/agsbx/cert.pem" -noout -checkend 0 >/dev/null 2>&1; }; then
+cert_tmp=$(mktemp -d "$HOME/agsbx/.certificate.XXXXXX") || return 1
+if ! openssl ecparam -genkey -name prime256v1 -out "$cert_tmp/private.key" 2>/dev/null ||
+   ! openssl req -new -x509 -days 36500 -key "$cert_tmp/private.key" -out "$cert_tmp/cert.pem" -subj /CN=www.bing.com -addext subjectAltName=DNS:www.bing.com 2>/dev/null; then
+rm -rf "$cert_tmp"; echo "HY2/TUIC/AnyTLS 需要 openssl 生成本机证书" >&2; return 1
+fi
+mv "$cert_tmp/private.key" "$HOME/agsbx/private.key" && mv "$cert_tmp/cert.pem" "$HOME/agsbx/cert.pem" || { rm -rf "$cert_tmp"; return 1; }
+rm -rf "$cert_tmp"
 fi
 if [ -n "$hypt" ]; then
 if [ -z "$hypt" ] && [ ! -e "$HOME/agsbx/hypt" ]; then
@@ -700,7 +920,11 @@ cat >> "$HOME/agsbx/xr.json" <<EOF
       "settings": {
       "domainStrategy":"${xryx}"
      }
-    },
+    }
+EOF
+if [ "$x1outtag" = warp-out ] || [ "$x2outtag" = warp-out ]; then
+cat >> "$HOME/agsbx/xr.json" <<EOF
+    ,
     {
       "tag": "x-warp-out",
       "protocol": "wireguard",
@@ -733,6 +957,9 @@ cat >> "$HOME/agsbx/xr.json" <<EOF
        "tag":"x-warp-out"
      }
 }
+EOF
+fi
+cat >> "$HOME/agsbx/xr.json" <<EOF
   ],
   "routing": {
     "domainStrategy": "IPOnDemand",
@@ -764,6 +991,9 @@ cat >> "$HOME/agsbx/sb.json" <<EOF
       "tag": "direct"
     }
   ],
+EOF
+if [ "$s1outtag" = warp-out ] || [ "$s2outtag" = warp-out ]; then
+cat >> "$HOME/agsbx/sb.json" <<EOF
   "endpoints": [
     {
       "type": "wireguard",
@@ -787,6 +1017,9 @@ cat >> "$HOME/agsbx/sb.json" <<EOF
       ]
     }
   ],
+EOF
+fi
+cat >> "$HOME/agsbx/sb.json" <<EOF
   "route": {
     "rules": [
        {
@@ -818,41 +1051,43 @@ nohup "$HOME/agsbx/sing-box" run -c "$HOME/agsbx/sb.json" >/dev/null 2>&1 &
 fi
 }
 ins(){
+[ "${warp_prepared:-}" = yes ] || warpsx || return 1
+if [ -n "$name" ]; then
+sxname=$name-
+echo "$sxname" > "$HOME/agsbx/name"
+echo
+echo "所有节点名称前缀：$name"
+fi
 if [ -z "$hypt" ] && [ -z "$tupt" ] && [ -z "$anpt" ] && [ -z "$arpt" ] && [ -z "$sspt" ]; then
-installxray
+installxray || return 1
 xrsbvm
 xrsbso
-warpsx
 xrsbout
 elif [ -z "$xhpt" ] && [ -z "$vlpt" ] && [ -z "$vxpt" ] && [ -z "$vwpt" ]; then
-installsb
+installsb || return 1
 xrsbvm
 xrsbso
-warpsx
 xrsbout
 else
-installsb
-installxray
+installsb || return 1
+installxray || return 1
 xrsbvm
 xrsbso
-warpsx
 xrsbout
 fi
 if [ -n "$argo" ]; then
 echo
 echo "=========启用Cloudflared-argo内核========="
 if [ ! -e "$HOME/agsbx/cloudflared" ]; then
-argocore=$({ command -v curl >/dev/null 2>&1 && curl -Ls https://data.jsdelivr.com/v1/package/gh/cloudflare/cloudflared || wget -qO- https://data.jsdelivr.com/v1/package/gh/cloudflare/cloudflared; } | grep -Eo '"[0-9.]+"' | sed -n 1p | tr -d '",')
-echo "下载Cloudflared-argo最新正式版内核：$argocore"
-url="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$cpu"; out="$HOME/agsbx/cloudflared"; (command -v curl>/dev/null 2>&1 && curl -Lo "$out" -# --retry 2 "$url") || (command -v wget>/dev/null 2>&1 && timeout 3 wget -O "$out" --tries=2 "$url")
-chmod +x "$HOME/agsbx/cloudflared"
+agsbx_download_core cloudflared "$HOME/agsbx/cloudflared" || return 1
 fi
 if [ "$argo" = "vmpt" ]; then argoport=$(cat "$HOME/agsbx/vmpt" 2>/dev/null); echo "Vmess" > "$HOME/agsbx/vlvm"; elif [ "$argo" = "vwpt" ]; then argoport=$(cat "$HOME/agsbx/vwpt" 2>/dev/null); echo "Vless" > "$HOME/agsbx/vlvm"; fi; echo "$argoport" > "$HOME/agsbx/argoport.log"
 if [ -n "${agn}" ] && [ -n "${agk}" ]; then
 argoname='固定'
-nohup "$HOME/agsbx/cloudflared" tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token "${agk}" >/dev/null 2>&1 &
-echo "${agn}" > "$HOME/agsbx/sbargoym.log"
-echo "${agk}" > "$HOME/agsbx/sbargotoken.log"
+printf '%s\n' "$agn" > "$HOME/agsbx/sbargoym.log"
+printf '%s\n' "$agk" > "$HOME/agsbx/sbargotoken.log"
+chmod 600 "$HOME/agsbx/sbargotoken.log" || return 1
+nohup "$HOME/agsbx/cloudflared" tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token-file "$HOME/agsbx/sbargotoken.log" >/dev/null 2>&1 &
 else
 argoname='临时'
 nohup "$HOME/agsbx/cloudflared" tunnel --url http://localhost:$(cat $HOME/agsbx/argoport.log) --edge-ip-version auto --no-autoupdate --protocol http2 > "$HOME/agsbx/argo.log" 2>&1 &
@@ -898,7 +1133,16 @@ fi
 }
 cip(){
 ipbest(){
-serip=$( (command -v curl >/dev/null 2>&1 && (curl -s4m5 -k "$v46url" 2>/dev/null || curl -s6m5 -k "$v46url" 2>/dev/null) ) || (command -v wget >/dev/null 2>&1 && (timeout 3 wget -4 -qO- --tries=2 "$v46url" 2>/dev/null || timeout 3 wget -6 -qO- --tries=2 "$v46url" 2>/dev/null) ) )
+serip=$( (command -v curl >/dev/null 2>&1 && (curl -fs4m5 "$v46url" 2>/dev/null || curl -fs6m5 "$v46url" 2>/dev/null) ) || (command -v wget >/dev/null 2>&1 && (timeout 3 wget -4 -qO- --tries=2 "$v46url" 2>/dev/null || timeout 3 wget -6 -qO- --tries=2 "$v46url" 2>/dev/null) ) )
+if [ -z "$serip" ]; then
+if [ -s "$HOME/agsbx/server_ip.log" ]; then
+server_ip=$(cat "$HOME/agsbx/server_ip.log")
+echo "公网 IP 查询暂不可用，沿用已保存的地址。" >&2
+return 0
+fi
+echo "暂未获取到公网 IP，请稍后重新查看节点。" >&2
+return 1
+fi
 if echo "$serip" | grep -q ':'; then
 server_ip="[$serip]"
 echo "$server_ip" > "$HOME/agsbx/server_ip.log"
@@ -922,18 +1166,12 @@ vps_ipv4="$v4"
 vps_ipv6='无IPV6'
 location="$v4dq"
 fi
-if echo "$v6" | grep -q '^2a09'; then
-w6="【WARP】"
-fi
-if echo "$v4" | grep -q '^104.28'; then
-w4="【WARP】"
-fi
 echo
 argosbxstatus
 echo
 echo "=========当前服务器本地IP情况========="
-echo "本地IPV4地址：$vps_ipv4 $w4"
-echo "本地IPV6地址：$vps_ipv6 $w6"
+echo "本地IPV4地址：$vps_ipv4"
+echo "本地IPV6地址：$vps_ipv6"
 echo "服务器地区：$location"
 echo
 sleep 2
@@ -955,7 +1193,7 @@ else
 ipbest
 fi
 }
-ipchange
+ipchange || return 1
 rm -rf "$HOME/agsbx/jh.txt"
 uuid=$(cat "$HOME/agsbx/uuid")
 server_ip=$(cat "$HOME/agsbx/server_ip.log")
@@ -964,10 +1202,6 @@ xvvmcdnym=$(cat "$HOME/agsbx/cdnym" 2>/dev/null)
 echo "*********************************************************"
 echo "*********************************************************"
 echo "Argosbx脚本输出节点配置如下："
-echo
-case "$server_ip" in
-104.28*|\[2a09*) echo "检测到有WARP的IP作为客户端地址 (104.28或者2a09开头的IP)，请把客户端地址上的WARP的IP手动更换为VPS本地IPV4或者IPV6地址" && sleep 3 ;;
-esac
 echo
 reym=$(cat "$HOME/agsbx/reym" 2>/dev/null)
 cfip() { echo $((RANDOM % 13 + 1)); }
@@ -1134,9 +1368,8 @@ echo "$vwatls_link1" >> "$HOME/agsbx/jh.txt"
 vwa_link2="vless://$uuid@yg$(cfip).ygkkk.dpdns.org:80?encryption=$enkey&flow=xtls-rprx-vision&type=ws&host=$argodomain&path=$uuid-vw&security=none#${sxname}vless-ws-argo-enc-vision-$hostname"
 echo "$vwa_link2" >> "$HOME/agsbx/jh.txt"
 fi
-sbtk=$(cat "$HOME/agsbx/sbargotoken.log" 2>/dev/null)
-if [ -n "$sbtk" ]; then
-nametn="Argo固定隧道token：$sbtk"
+if [ -s "$HOME/agsbx/sbargotoken.log" ]; then
+nametn="Argo：固定隧道"
 fi
 argoshow=$(
 echo "Argo隧道端口正在使用$vlvm-ws主协议端口：$(cat $HOME/agsbx/argoport.log 2>/dev/null)
@@ -1161,13 +1394,11 @@ echo "相关快捷方式如下：(首次安装成功后需重连SSH，agsbx快�
 showmode
 }
 if ! find /proc/*/exe -type l 2>/dev/null | grep -E '/proc/[0-9]+/exe' | xargs -r readlink 2>/dev/null | grep -Eq 'agsbx/(s|x)' && ! pgrep -f 'agsbx/(s|x)' >/dev/null 2>&1; then
+[ "${warp_prepared:-}" = yes ] || warpsx || exit 1
 for P in /proc/[0-9]*; do if [ -L "$P/exe" ]; then TARGET=$(readlink -f "$P/exe" 2>/dev/null); if echo "$TARGET" | grep -qE '/agsbx/c|/agsbx/s|/agsbx/x'; then PID=$(basename "$P"); kill "$PID" 2>/dev/null && echo "Killed $PID ($TARGET)" || echo "Could not kill $PID ($TARGET)"; fi; fi; done
 kill -15 $(pgrep -f 'agsbx/s' 2>/dev/null) $(pgrep -f 'agsbx/c' 2>/dev/null) $(pgrep -f 'agsbx/x' 2>/dev/null) >/dev/null 2>&1
 v4orv6(){
-if [ -z "$( (command -v curl >/dev/null 2>&1 && curl -s4m5 -k "$v46url" 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -4 -qO- --tries=2 "$v46url" 2>/dev/null) )" ]; then
-echo -e "nameserver 2a00:1098:2b::1\nnameserver 2a00:1098:2c::1" > /etc/resolv.conf
-fi
-if [ -n "$( (command -v curl >/dev/null 2>&1 && curl -s6m5 -k "$v46url" 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -6 -qO- --tries=2 "$v46url" 2>/dev/null) )" ]; then
+if [ -n "$( (command -v curl >/dev/null 2>&1 && curl -fs6m5 "$v46url" 2>/dev/null) || (command -v wget >/dev/null 2>&1 && timeout 3 wget -6 -qO- --tries=2 "$v46url" 2>/dev/null) )" ]; then
 sendip="2606:4700:d0::a29f:c001"
 xendip="[2606:4700:d0::a29f:c001]"
 xsdns="[2001:4860:4860::8888]"
@@ -1183,7 +1414,7 @@ v4orv6
 echo "VPS系统：$op"
 echo "CPU架构：$cpu"
 echo "Argosbx脚本未安装，开始安装…………" && sleep 2
-ins
+ins || exit 1
 cip
 echo
 else
