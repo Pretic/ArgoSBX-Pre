@@ -6,6 +6,8 @@
 
 **[在线命令生成器](https://pretic.github.io/ArgoSBX-Pre/)** · [原作者教程](https://ygkkk.blogspot.com/2025/08/argosb.html)
 
+网页自动保存当前草稿；复制或暂存的配置可在“最近记录”中恢复，保留 7 天。数据仅保存在当前浏览器。
+
 ## 安装
 
 选择需要的协议，在 Bash 中运行。支持 amd64、arm64；Debian / Ubuntu、Alpine 可自动安装依赖。非 root 环境需已有 Bash、curl 或 wget、OpenSSL、coreutils；订阅功能还需要 BusyBox httpd。

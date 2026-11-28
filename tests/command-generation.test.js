@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'argosbx-commands-'));
 try {
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-    const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const script = fs.readFileSync(path.join(root, 'assets/generator.js'), 'utf8');
     new vm.Script(script);
     const helpers = script.slice(script.indexOf('  function shellQuote'), script.indexOf('  function render'));
     const context = {};
@@ -41,7 +41,8 @@ try {
     }
     assert.strictEqual(parseShellAssignments("__proto__='literal'").params.__proto__, 'literal');
     assert(html.includes('id="suburl"'));
-    assert(script.includes('[subid, subpt, suburl].forEach'));
+    assert(html.includes('src="assets/generator-storage.js"'));
+    assert(html.includes('id="output" readonly'));
     assert(!script.includes('raw.githubusercontent.com/yonggekkk/argosbx/'));
     console.log('PASS shell-quoted generator, literal parser roundtrip, special characters, no command execution, HTTPS field and fork URLs');
 
