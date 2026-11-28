@@ -478,10 +478,10 @@
           </select>
         </div>
         <div class="row">
-          <label>当前系统开放所有端口 <span class="pill">oap</span></label>
+          <label>开放系统 IPv4 端口 <span class="pill">oap</span></label>
           <select id="oap">
             <option value="">默认 关闭</option>
-            <option value="y">开启 执行一次即可关闭</option>
+            <option value="y">开启（清空 IPv4 规则，关闭 SELinux 强制模式）</option>
           </select>
         </div>
         <div class="row"><label>导出节点名称前缀 <span class="pill">name</span></label><input id="name" type="text" placeholder="留空则默认协议名前缀"/></div>
@@ -543,7 +543,10 @@
           <button class="command-button" data-command="ups">升级Singbox内核：ups</button>
           <button class="command-button" data-command="upa">升级Argo内核：upa</button>      
           <button class="command-button" data-command="res">重启脚本命令：res</button>
-          <button class="command-button" data-command="rep">调整并更新脚本（注:所有变量设置完成后再点击）：rep</button>
+          <button class="command-button" data-command="update">更新管理脚本：update</button>
+          <button class="command-button" data-command="sub">设置订阅入口：sub</button>
+          <button class="command-button" data-command="stop">停止服务：stop</button>
+          <button class="command-button" data-command="rep">重置协议（填全要保留的选项）：rep</button>
         </div>
       </section>
 
@@ -1000,10 +1003,11 @@ Acme-yg域名IP证书脚本：bash <(curl -Ls https://raw.githubusercontent.com/
       const selectedCommand = document.querySelector('input[name="commandType"]:checked').value === 'curl' ? CURL : WGET;
       const shouldPreserveIppz = (command === 'list' && (ippzValue === '4' || ippzValue === '6'));
 
-      if (command === 'rep') {
-        const m = collectVars();
+      if (command === 'rep' || command === 'sub') {
+        const collected = collectVars();
+        const m = command === 'sub' ? Object.fromEntries(Object.entries(collected).filter(([key]) => ['subid', 'subpt', 'suburl'].includes(key))) : collected;
         const vars = toBashVars(m);
-        output.value = (vars ? vars + ' ' : '') + selectedCommand + ' rep';
+        output.value = (vars ? vars + ' ' : '') + selectedCommand + ' ' + command;
       } else {
         resetForm(shouldPreserveIppz);
         if (shouldPreserveIppz) {
